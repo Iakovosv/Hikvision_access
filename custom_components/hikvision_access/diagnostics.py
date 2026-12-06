@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 from typing import Any
 
@@ -13,6 +14,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME, CONF_VERIFY_SSL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.httpx_client import get_async_client
+from homeassistant.util import dt as dt_util
 
 from .isapi import HikvisionAccessClient, HikvisionAccessError, door_command_body, door_command_path
 
@@ -73,6 +75,9 @@ async def async_get_config_entry_diagnostics(
         },
         "last_update_success": coordinator.last_update_success,
         "event_access_denied": coordinator.event_access_denied,
+        "event_query_failed": coordinator.event_query_failed,
+        "device_timezone": str(coordinator.device_tz) if coordinator.device_tz else None,
+        "timestamp_format": client.timestamp_format,
         "door_numbers": coordinator.door_numbers,
         "persons_enrolled": coordinator.persons_enrolled,
         "last_exception": type(coordinator.last_exception).__name__ if coordinator.last_exception else None,
@@ -141,24 +146,6 @@ async def _probe_endpoints(
     probes: tuple[tuple[str, str, str, str | None], ...] = (
         ("device_info", "GET", "System/deviceInfo", None),
         (
-            "access_events",
-            "POST",
-            "AccessControl/AcsEvent?format=json",
-            json.dumps(
-                {
-                    "AcsEventCond": {
-                        "searchID": "hikvision-access-diagnostics",
-                        "searchResultPosition": 0,
-                        "maxResults": 1,
-                        "major": 5,
-                        "minor": 75,
-                        "startTime": "1970-01-01T00:00:00",
-                        "endTime": "1970-01-01T00:00:01",
-                    }
-                }
-            ),
-        ),
-        (
             "person_list",
             "POST",
             "AccessControl/UserInfo/Search?format=json",
@@ -210,6 +197,16 @@ async def _probe_endpoints(
             result[name] = f"{type(ex).__name__}: {ex}"
         else:
             result[name] = "ok"
+
+    # Probe the event query through the client, so the timestamp fallback is exercised
+    # and a firmware that needs an offset is not reported as a permission failure.
+    now = dt_util.utcnow()
+    try:
+        await client.get_access_events(now - dt.timedelta(hours=1), now, max_results=1, minor=0)
+    except HikvisionAccessError as ex:
+        result["access_events"] = f"{type(ex).__name__}: {ex}"
+    else:
+        result["access_events"] = "ok"
 
     return result
 

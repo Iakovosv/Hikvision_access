@@ -15,9 +15,11 @@ from custom_components.hikvision_access.isapi import (
     HikvisionAccessAuthError,
     HikvisionAccessClient,
     HikvisionAccessError,
+    HikvisionAccessQueryError,
     _device_error,
     _isapi_time,
     _masked_payload,
+    device_timezone,
     door_command_body,
     door_command_path,
 )
@@ -678,3 +680,102 @@ async def test_password_change_after_verification_asks_for_reauth() -> None:
     state["password"] = "changed"
     with pytest.raises(HikvisionAccessAuthError):
         await client.get_device_info()
+
+
+async def test_plain_timestamp_is_retried_with_an_offset() -> None:
+    """A terminal that refuses a timestamp without an offset is retried once.
+
+    Some firmware answers badJsonContent on startTime unless the value carries an ISO
+    offset. The accepted format is remembered, so later polls do not pay for the retry.
+    """
+
+    captured: list[httpx.Request] = []
+    session = httpx.AsyncClient(
+        transport=httpx.MockTransport(make_handler(captured=captured, reject_plain_times=True))
+    )
+    client = HikvisionAccessClient(HOST, "admin", "secret", session=session)
+
+    start = dt.datetime(2026, 1, 1, 10, 0, tzinfo=dt.UTC)
+    end = dt.datetime(2026, 1, 1, 10, 5, tzinfo=dt.UTC)
+
+    body = await client.get_access_events(start, end)
+    assert body["AcsEvent"]["InfoList"] == []
+    assert client.timestamp_format == "offset"
+
+    starts = [
+        decoder(request)["AcsEventCond"]["startTime"]
+        for request in captured
+        if "AcsEvent" in str(request.url) and request.headers.get("Authorization")
+    ]
+    assert _isapi_time(start) in starts
+    assert starts[-1] == _isapi_time(start, with_offset=True)
+
+    captured.clear()
+    await client.get_access_events(start, end)
+    starts = [
+        decoder(request)["AcsEventCond"]["startTime"]
+        for request in captured
+        if "AcsEvent" in str(request.url) and request.headers.get("Authorization")
+    ]
+    assert starts == [_isapi_time(start, with_offset=True)]
+
+
+async def test_both_timestamp_formats_refused_is_a_query_error() -> None:
+    """A device that refuses both formats is reported as a query failure, not a permission."""
+
+    session = httpx.AsyncClient(transport=httpx.MockTransport(make_handler(reject_event_query=True)))
+    client = HikvisionAccessClient(HOST, "admin", "secret", session=session)
+
+    with pytest.raises(HikvisionAccessQueryError):
+        await client.get_access_events(
+            dt.datetime(2026, 1, 1, 10, 0, tzinfo=dt.UTC),
+            dt.datetime(2026, 1, 1, 10, 5, tzinfo=dt.UTC),
+        )
+
+
+def test_device_timezone_prefers_the_local_time_offset() -> None:
+    """An offset on localTime wins over the timeZone string."""
+
+    tz = device_timezone({"localTime": "2026-09-28T09:15:00+08:00", "timeZone": "CST-2:00:00"})
+    assert tz is not None
+    assert tz.utcoffset(None) == dt.timedelta(hours=8)
+
+
+def test_device_timezone_reads_posix_and_iana_strings() -> None:
+    """The terminal reports POSIX strings; an IANA name is accepted as well."""
+
+    cst = device_timezone({"localTime": "2026-09-28T09:15:00", "timeZone": "CST-8:00:00"})
+    assert cst is not None
+    assert cst.utcoffset(None) == dt.timedelta(hours=8)
+
+    est = device_timezone({"localTime": "2026-09-28T09:15:00", "timeZone": "EST5EDT"})
+    assert est is not None
+    winter = dt.datetime(2026, 1, 15, 12, 0, tzinfo=dt.UTC)
+    assert est.utcoffset(winter) == dt.timedelta(hours=-5)
+
+    athens = device_timezone({"timeZone": "Europe/Athens"})
+    assert athens is not None
+    assert athens.key == "Europe/Athens"
+
+
+async def test_person_validity_uses_the_device_timezone_and_the_selected_door() -> None:
+    """A person created for door 2 gets door 2, and a validity window in the device zone."""
+
+    captured: list[httpx.Request] = []
+    session = httpx.AsyncClient(transport=httpx.MockTransport(make_handler(captured=captured)))
+    client = HikvisionAccessClient(HOST, "admin", "secret", session=session)
+    client.device_tz = dt.timezone(dt.timedelta(hours=8))
+
+    await client.create_person(
+        employee_no="900002",
+        name="Nikos",
+        begin_time=dt.datetime(2026, 3, 1, 0, 0, tzinfo=dt.UTC),
+        end_time=dt.datetime(2026, 3, 1, 12, 0, tzinfo=dt.UTC),
+        door_no=2,
+    )
+
+    user = decoder(captured[-1])["UserInfo"]
+    assert user["doorRight"] == "2"
+    assert user["RightPlan"] == [{"doorNo": 2, "planTemplateNo": "1"}]
+    assert user["Valid"]["beginTime"] == "2026-03-01T08:00:00"
+    assert user["Valid"]["endTime"] == "2026-03-01T20:00:00"

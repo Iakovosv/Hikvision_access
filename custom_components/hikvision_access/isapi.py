@@ -10,7 +10,9 @@ import datetime as dt
 import json
 import logging
 import re
+from collections.abc import Mapping
 from typing import Any, Final
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from homeassistant.util import dt as dt_util
@@ -54,6 +56,10 @@ class HikvisionAccessError(Exception):
 
 class HikvisionAccessConnectionError(HikvisionAccessError):
     """The device could not be reached."""
+
+
+class HikvisionAccessQueryError(HikvisionAccessError):
+    """The device refuses the shape of the access event query."""
 
 
 class HikvisionAccessAuthError(HikvisionAccessError):
@@ -123,6 +129,12 @@ class HikvisionAccessClient:
         self._auth: httpx.Auth | None = None
         self._auth_lock = asyncio.Lock()
         self._auth_verified = False
+        #: The device timezone, filled from System/time by the coordinator. None keeps
+        #: the previous behaviour of using Home Assistant's timezone.
+        self.device_tz: dt.tzinfo | None = None
+        #: The AcsEvent timestamp format the device accepted: "plain", "offset" or None
+        #: while it is still unknown.
+        self._timestamp_format: str | None = None
 
     async def _detect_auth(self) -> None:
         """Negotiate basic or digest authentication once.
@@ -284,6 +296,19 @@ class HikvisionAccessClient:
         )
         return response
 
+    def _timestamp_candidates(self) -> tuple[bool, ...]:
+        """Return the timestamp formats to try, the remembered one first."""
+
+        if self._timestamp_format == "offset":
+            return (True, False)
+        return (False, True)
+
+    @property
+    def timestamp_format(self) -> str | None:
+        """The AcsEvent timestamp format the device accepted, if one is known."""
+
+        return self._timestamp_format
+
     async def _refresh_auth(self) -> None:
         """Re-negotiate the digest challenge after the cached nonce was refused.
 
@@ -328,6 +353,12 @@ class HikvisionAccessClient:
         body = await self.request("GET", "System/deviceInfo")
         return body.get("DeviceInfo", {})
 
+    async def get_system_time(self) -> dict[str, Any]:
+        """Return the Time block of System/time, which carries the device clock."""
+
+        body = await self.request("GET", "System/time")
+        return body.get("Time", {})
+
     async def get_device_time(self) -> dt.datetime | None:
         """Return the device clock, used to detect a clock mismatch.
 
@@ -335,12 +366,12 @@ class HikvisionAccessClient:
         Assistant the event window silently returns nothing.
         """
 
-        body = await self.request("GET", "System/time")
-        value = body.get("Time", {}).get("localTime")
+        body = await self.get_system_time()
+        value = body.get("localTime")
         if not value:
             return None
         try:
-            return _parse_device_time(value)
+            return _parse_device_time(value, self.device_tz)
         except ValueError:
             return None
 
@@ -396,34 +427,56 @@ class HikvisionAccessClient:
         Assistant instance's local time.
         """
 
-        start_time = _isapi_time(start)
-        end_time = _isapi_time(end)
-        _LOGGER.debug(
-            "AcsEvent query %s .. %s (major=%s, minor=%s, position=%s, maxResults=%s)",
-            start_time,
-            end_time,
-            ACS_EVENT_MAJOR,
-            minor,
-            position,
-            max_results,
-        )
-        payload = {
-            "AcsEventCond": {
-                "searchID": "hikvision-access",
-                "searchResultPosition": position,
-                "maxResults": max_results,
-                "major": ACS_EVENT_MAJOR,
-                "minor": minor,
-                "startTime": start_time,
-                "endTime": end_time,
+        last_error: HikvisionAccessError | None = None
+        for with_offset in self._timestamp_candidates():
+            start_time = _isapi_time(start, self.device_tz, with_offset=with_offset)
+            end_time = _isapi_time(end, self.device_tz, with_offset=with_offset)
+            _LOGGER.debug(
+                "AcsEvent query %s .. %s (major=%s, minor=%s, position=%s, maxResults=%s, offset=%s)",
+                start_time,
+                end_time,
+                ACS_EVENT_MAJOR,
+                minor,
+                position,
+                max_results,
+                with_offset,
+            )
+            payload = {
+                "AcsEventCond": {
+                    "searchID": "hikvision-access",
+                    "searchResultPosition": position,
+                    "maxResults": max_results,
+                    "major": ACS_EVENT_MAJOR,
+                    "minor": minor,
+                    "startTime": start_time,
+                    "endTime": end_time,
+                }
             }
-        }
-        return await self.request(
-            "POST",
-            "AccessControl/AcsEvent?format=json",
-            data=_json(payload),
-            headers={"Content-Type": "application/json"},
-        )
+            try:
+                body = await self.request(
+                    "POST",
+                    "AccessControl/AcsEvent?format=json",
+                    data=_json(payload),
+                    headers={"Content-Type": "application/json"},
+                )
+            except HikvisionAccessError as ex:
+                last_error = ex
+                if _is_bad_timestamp(ex):
+                    _LOGGER.debug(
+                        "The terminal refused the %s timestamp, trying the other format: %s",
+                        "offset" if with_offset else "plain",
+                        ex,
+                    )
+                    continue
+                if "400" in str(ex):
+                    raise HikvisionAccessQueryError(f"The terminal refused the access event query: {ex}") from ex
+                raise
+            self._timestamp_format = "offset" if with_offset else "plain"
+            return body
+
+        raise HikvisionAccessQueryError(
+            f"The terminal refused the access event query in both timestamp formats: {last_error}"
+        ) from last_error
 
     async def get_all_access_events(self, start: dt.datetime, end: dt.datetime) -> list[dict[str, Any]]:
         """Return every access event in the window, following pagination.
@@ -542,8 +595,8 @@ class HikvisionAccessClient:
             headers={"Content-Type": "application/json"},
         )
 
-    @staticmethod
     def _person_payload(
+        self,
         employee_no: str,
         name: str | None,
         begin_time: dt.datetime | None,
@@ -559,7 +612,7 @@ class HikvisionAccessClient:
         user_info: dict[str, Any] = {
             "employeeNo": str(employee_no),
             "userType": user_type,
-            "doorRight": "1",
+            "doorRight": str(door_no),
             "RightPlan": [{"doorNo": door_no, "planTemplateNo": "1"}],
         }
         if name:
@@ -571,8 +624,8 @@ class HikvisionAccessClient:
         if begin_time and end_time:
             user_info["Valid"] = {
                 "enable": True,
-                "beginTime": _isapi_time(begin_time),
-                "endTime": _isapi_time(end_time),
+                "beginTime": _isapi_time(begin_time, self.device_tz),
+                "endTime": _isapi_time(end_time, self.device_tz),
                 "timeType": "local",
             }
         # How many times the credential may be used. Only sent when the user asked for a
@@ -949,22 +1002,106 @@ def _is_method_not_allowed(ex: Exception) -> bool:
     return "methodNotAllowed" in str(ex)
 
 
-def _isapi_time(value: dt.datetime) -> str:
+def _isapi_time(
+    value: dt.datetime,
+    tz: dt.tzinfo | None = None,
+    *,
+    with_offset: bool = False,
+) -> str:
     """Format a datetime the way the device expects it.
 
-    ISAPI timestamps carry no offset and the device matches them against its own
-    clock, so anything we send is converted to this instance's local time first.
+    The device matches the value against its own clock, so an aware value is converted
+    to the device timezone first. Without an offset the result is the device's local
+    time, which is what `Valid` expects (`timeType: local`); with an offset it is an ISO
+    timestamp, which some firmware requires for `AcsEvent`.
     """
 
-    if value.tzinfo is not None:
-        value = dt_util.as_local(value)
-    return value.strftime("%Y-%m-%dT%H:%M:%S")
+    if value.tzinfo is None:
+        local = value
+    else:
+        local = value.astimezone(tz or dt_util.get_default_time_zone())
+    if with_offset:
+        if local.tzinfo is None:
+            local = local.replace(tzinfo=tz or dt_util.get_default_time_zone())
+        return local.isoformat(timespec="seconds")
+    return local.strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def _parse_device_time(value: str) -> dt.datetime:
-    """Parse the device clock, which is reported without an offset."""
+def _parse_device_time(value: str, tz: dt.tzinfo | None = None) -> dt.datetime:
+    """Parse the device clock, which may be reported without an offset."""
 
     parsed = dt.datetime.fromisoformat(value)
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=dt_util.get_default_time_zone())
+        parsed = parsed.replace(tzinfo=tz or dt_util.get_default_time_zone())
     return parsed
+
+
+def device_timezone(system_time: Mapping[str, Any]) -> dt.tzinfo | None:
+    """Return the device timezone from a System/time body.
+
+    The offset on `localTime` is the most reliable source. Failing that, `timeZone` is
+    read as an IANA name or as the POSIX form the terminals use (`CST-8:00:00` means
+    UTC+8, because the POSIX sign is inverted). None means the caller should keep using
+    Home Assistant's timezone.
+    """
+
+    local_time = str(system_time.get("localTime") or "")
+    if local_time:
+        try:
+            parsed = dt.datetime.fromisoformat(local_time)
+        except ValueError:
+            parsed = None
+        if parsed is not None and parsed.tzinfo is not None:
+            return parsed.tzinfo
+
+    zone = str(system_time.get("timeZone") or "").strip()
+    if not zone:
+        return None
+    try:
+        return ZoneInfo(zone)
+    except (ZoneInfoNotFoundError, ValueError):
+        pass
+    return _posix_timezone(zone)
+
+
+def _posix_timezone(value: str) -> dt.tzinfo | None:
+    """Parse the POSIX timezone string a terminal reports, or return None."""
+
+    if value.upper() in ("UTC", "GMT", "UCT", "Z"):
+        return dt.UTC
+
+    direct = re.fullmatch(r"([+-])(\d{1,2}):?(\d{2})?", value)
+    if direct:
+        sign = 1 if direct.group(1) == "+" else -1
+        return dt.timezone(sign * dt.timedelta(hours=int(direct.group(2)), minutes=int(direct.group(3) or 0)))
+
+    signed = re.fullmatch(r"[A-Za-z]+([+-])(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?", value)
+    if signed:
+        magnitude = dt.timedelta(
+            hours=int(signed.group(2)),
+            minutes=int(signed.group(3) or 0),
+            seconds=int(signed.group(4) or 0),
+        )
+        # POSIX signs are inverted: CST-8:00:00 is UTC+8.
+        return dt.timezone(magnitude if signed.group(1) == "-" else -magnitude)
+
+    unsigned = re.fullmatch(r"[A-Za-z]+(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?(?:[A-Za-z]+)?", value)
+    if unsigned:
+        magnitude = dt.timedelta(
+            hours=int(unsigned.group(1)),
+            minutes=int(unsigned.group(2) or 0),
+            seconds=int(unsigned.group(3) or 0),
+        )
+        # No sign means west of UTC, as in EST5EDT.
+        return dt.timezone(-magnitude)
+
+    return None
+
+
+def _is_bad_timestamp(ex: Exception) -> bool:
+    """Whether a refused query names the timestamp as the problem."""
+
+    text = str(ex).lower()
+    return "400" in text and any(
+        marker in text for marker in ("starttime", "endtime", "badjsoncontent", "invalid content")
+    )

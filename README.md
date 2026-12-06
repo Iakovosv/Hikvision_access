@@ -363,6 +363,13 @@ If the terminal clock drifts more than a minute from Home Assistant, a warning i
 at startup. The device filters events by its own clock, so a large drift means entries
 happen but no event is returned. Enable NTP on the device to keep the clocks aligned.
 
+The integration reads the terminal's timezone from `System/time` and builds the event
+window in it, so a terminal in a different timezone from Home Assistant still returns the
+right events. Firmware that refuses a timestamp without an offset is retried once with an
+offset, and the accepted format is remembered. If the device rejects the event query
+altogether, the entry still loads and the door and person features keep working; the
+last-access sensors say why.
+
 ## Device safety
 
 The integration is read-only unless you call a service. It never locks or unlocks a

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.6.17
+
+- **The event window is built in the terminal's own timezone.** `System/time` is read
+  once at setup; the offset on `localTime` wins, then `timeZone` as an IANA name or as
+  the POSIX form the terminals use (`CST-8:00:00` is UTC+8). When neither can be read,
+  Home Assistant's timezone is kept, which is the previous behaviour. This addresses the
+  shifted window in #26.
+- **A firmware that refuses a timestamp without an offset is retried once with an
+  offset.** The accepted format is remembered, so later polls do not pay for the retry.
+  This addresses the rejection in #27.
+- **A rejected event query no longer fails setup.** The entry loads, the poll slows to
+  five minutes, and door control and person management keep working; the last-access
+  sensors report the reason.
+- **`doorRight` follows the selected door.** A person created for door 2 is no longer
+  written with `doorRight: "1"`.
+- **The person validity window is written in the device timezone**, which `timeType:
+  local` requires.
+- **An event timestamp without an offset is read in the device timezone**, so the
+  displayed time is right even when the terminal and Home Assistant are in different
+  zones.
+- **The diagnostics probe uses the client, a recent window and `minor=0`**, so it
+  exercises the same path as the poll instead of asking for `minor=75` in 1970.
+- Nine tests were added: the timestamp fallback, both formats refused, the device
+  timezone parser, the person validity window and door, the event time, setup with a
+  rejected query, setup with a device timezone, and the offset fallback at setup.
+
 ## 0.6.16
 
 - **A password changed on the device now asks for reauthentication.** Once the

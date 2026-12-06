@@ -96,6 +96,20 @@ needs. Update it when a change lands or a new firmware difference is reported.
   `after_dependencies` in `manifest.json` names `logbook` so the platform is imported when
   the logbook is loaded.
 - The reference firmware reports `maxResults` up to 30 on `AcsEvent`; ask for no more.
+- **The event window is built in the terminal's timezone.** `System/time` is read once
+  during the first probe; the offset on `localTime` wins, then `timeZone` as an IANA name
+  or as the POSIX form the terminals use (`CST-8:00:00` is UTC+8, because the POSIX sign
+  is inverted). `coordinator.device_tz` carries it, `client.device_tz` is what the query
+  and the person validity window use, and `_parse_time` reads a timestamp without an
+  offset in that zone. When neither field can be read, Home Assistant's timezone is kept.
+- **Firmware disagrees on the `AcsEvent` timestamp format.** Some accepts a value without
+  an offset, some refuses it with `badJsonContent` on `startTime` and needs an ISO offset.
+  `get_access_events` tries plain first, retries once with an offset, and remembers the
+  accepted format in `client._timestamp_format`. A 400 that survives both formats is a
+  `HikvisionAccessQueryError`: the coordinator keeps the entry loaded, warns once and
+  degrades the poll, instead of failing setup.
+- **`doorRight` is the door number**, not always `"1"`. The person payload writes
+  `str(door_no)`; `RightPlan` already used the same door.
 - A missing event permission must never fail setup. Only the last-access sensor needs
   access events; person management, the services, diagnostics and the door control do
   not. `coordinator.event_access_denied` carries the state, the poll degrades to
