@@ -45,9 +45,9 @@ class LastAccessSensor(HikvisionAccessEntity, CoordinatorEntity, BinarySensorEnt
 
     @property
     def is_on(self) -> bool:
-        """Whether the last event was a granted access."""
+        """Whether a granted access happened recently."""
 
-        return self.coordinator.is_entry_granted
+        return self.coordinator.is_recent_entry_granted
 
     @property
     def available(self) -> bool:

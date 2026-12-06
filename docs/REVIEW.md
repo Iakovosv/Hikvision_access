@@ -1,20 +1,51 @@
 # Review and roadmap
 
-This document records what changed in 0.6.15, how it was verified, and what remains,
+This document records what changed in 0.6.15 and 0.6.16, how it was verified, and what remains,
 with the file and the function each remaining item touches. It is the working reference
 for the next changes; the README stays the user-facing document.
 
-The baseline is 0.6.14, reference device DS-K1T805MBFWX firmware V1.9.1 build 240909.
+The current release is 0.6.16. The reference device is DS-K1T805MBFWX firmware V1.9.1 build 240909.
 Two open reports describe other models: #26 (DS-K1T342MWX, timezone) and #27
 (DS-K1T671MF V3.7.80, timezone offset required on `AcsEvent`).
 
-## 1. What 0.6.15 changes
+## 1. What 0.6.16 changes
+
+Five fixes that need no device data, each with a test that fails without it.
+
+- **A password changed on the device asks for reauthentication.**
+  `isapi.py`, `_refresh_auth()`. The retry after a spent digest nonce now clears
+  `_auth_verified`, so a 401 re-checks the credentials instead of being reported as a
+  missing permission. Setup raises `ConfigEntryAuthFailed` and Home Assistant starts the
+  reauth flow.
+- **An unreachable terminal is reported as a connection problem.**
+  `isapi.py`, `HikvisionAccessConnectionError`; `config_flow.py`. Transport failures are a
+  distinct error type, so the flow shows `cannot_connect` instead of
+  `insufficient_permission` for a wrong IP or a powered-off device.
+- **Refresh people re-reads the counts.**
+  `button.py`, `RefreshPeopleButton.async_press()`. The button now calls
+  `coordinator.async_probe()` before polling, so the person count updates after a
+  permission is granted without a restart.
+- **A restart no longer replays a day of access events.**
+  `coordinator.py`, `_async_update_data()`; `const.py`, `EVENT_REPLAY_GRACE_SECONDS`.
+  Events older than five minutes before startup still fill the sensors but are not fired
+  on the bus, so automations and notifications do not react to yesterday's entries. A
+  real access during startup still fires.
+- **The last-access binary sensor turns off again.**
+  `binary_sensor.py`, `is_on`; `coordinator.py`, `is_recent_entry_granted()`;
+  `const.py`, `ACCESS_ACTIVE_SECONDS`. The sensor is a one-minute pulse instead of a
+  permanent flag, so a state trigger can fire on each entry and the device page stops
+  looking occupied forever.
+
+Baseline after these changes: 139 passing tests (132 before, 7 new) and a clean
+`ruff check`.
+
+## 2. What 0.6.15 changes
 
 No behaviour changes. The door command path is untouched: `open_door` still sends
 `PUT AccessControl/RemoteControl/door/N` with `<RemoteControlDoor><cmd>open</cmd></RemoteControlDoor>`,
 and the existing tests still assert the method, the full path and the exact body.
 
-### 1.1 Debug logging
+### 2.1 Debug logging
 
 The integration logged twenty lines before this release, almost all of them warnings,
 and none of them said what was sent to the terminal. The following lines were added.
@@ -63,7 +94,7 @@ only, and the README already warns that a debug log may need redaction before it
 attached to a report. PINs and passwords are never logged: request bodies only appear in
 error messages, through `_masked_payload()`, which blanks `password` and `pin`.
 
-### 1.2 Diagnostics redaction
+### 2.2 Diagnostics redaction
 
 `diagnostics.py` redacted the entry keys, but a probe error carries the URL it was
 refused on, for example:
@@ -77,7 +108,7 @@ new `_text_secrets()` and `_redact_strings()` walk the whole report, both the lo
 the setup-failed branch, and replace the configured host and password. A test asserts
 that neither the host nor the password appears anywhere in the returned dictionary.
 
-### 1.3 Cleanup
+### 2.3 Cleanup
 
 - Removed `HikvisionAccessClient.event_picture_url()` and `ACS_EVENT_PIC_URL_PREFIX`: the
   picture was never fetched, and the README no longer asks for `Remote: Live View`.
@@ -95,7 +126,7 @@ that neither the host nor the password appears anywhere in the returned dictiona
   the diagnostics. GitHub reads issue forms from the default branch, so it appears once
   this change is on `main`.
 
-### 1.4 Tests
+### 2.4 Tests
 
 `tests/test_debug_logging.py` adds eight tests: the setup identity line, the poll window
 and count, a kept event with its details, an ignored event with its reason, the request
@@ -104,11 +135,11 @@ redaction across the whole report.
 
 Baseline: 132 passed (`124` before, `8` new), `ruff check` clean.
 
-## 2. What remains
+## 3. What remains
 
-### 2.1 Priority 1: defects with a visible user impact
+### 3.1 Priority 1: defects with a visible user impact
 
-**1. A device password changed after setup is reported as a missing permission.**
+**1. A device password changed after setup is reported as a missing permission. Fixed in 0.6.16.**
 `isapi.py`, `_refresh_auth()` and `_unauthorized_error()`.
 After the credentials are verified once, `_auth_verified` stays true. When the password
 is changed on the terminal, the retried request is still refused with 401, and
@@ -118,7 +149,7 @@ becomes `ConfigEntryNotReady` in a loop.
 Change: set `_auth_verified = False` in `_refresh_auth()` so the retry re-checks the
 credentials. Risk: low. Device data: none.
 
-**2. An unreachable host is reported as a permission problem.**
+**2. An unreachable host is reported as a permission problem. Fixed in 0.6.16.**
 `config_flow.py`, `async_step_user()`.
 `HikvisionAccessError` is the base class for transport failures as well as refusals, and
 the flow maps it to `insufficient_permission`. A wrong IP or a powered-off terminal shows
@@ -126,7 +157,7 @@ the flow maps it to `insufficient_permission`. A wrong IP or a powered-off termi
 Change: introduce a connection error type, or map the "Cannot reach" case to
 `cannot_connect`. Risk: low. Device data: none.
 
-**3. `button.refresh_people` does not re-read the counts.**
+**3. `button.refresh_people` does not re-read the counts. Fixed in 0.6.16.**
 `button.py`, `RefreshPeopleButton.async_press()`; `coordinator.py`, `async_probe()` and
 the `_device_probed` guard in `_async_update_data()`.
 The probe runs once, and `async_refresh()` skips it afterwards, so the person count never
@@ -135,7 +166,7 @@ recover after granting a permission without a restart.
 Change: let the button call `async_probe()` explicitly, then refresh. Risk: low (two
 read-only GETs). Device data: none.
 
-**4. Every restart or reload replays up to a day of events on the bus.**
+**4. Every restart or reload replays up to a day of events on the bus. Fixed in 0.6.16.**
 `coordinator.py`, `_async_update_data()` and the in-memory `_seen` set.
 The first poll looks back 24 hours and the dedup set is per process, so each start fires
 `hikvision_access_event` for every access of the last day. Automations, including the
@@ -144,7 +175,7 @@ is registered after the first refresh, which is ordering, not design.
 Change: shorten the first lookback, suppress bus events older than setup, or persist the
 last poll time. Risk: medium. Device data: none.
 
-**5. The last-access binary sensor never turns off.**
+**5. The last-access binary sensor never turns off. Fixed in 0.6.16.**
 `binary_sensor.py`, `is_on`; `coordinator.py`, `is_entry_granted`.
 It stays `on` after the first granted access, with `device_class: occupancy`, so a state
 trigger fires once in the lifetime of the integration and the device page looks occupied
@@ -161,7 +192,7 @@ Change: keep the documented success minors and exclude the failure minors, or re
 status field if the firmware provides one. Risk: medium (a wrong exclusion hides a real
 event). Device data: a debug log with one refused card and one granted card.
 
-### 2.2 Priority 2: correctness and robustness
+### 3.2 Priority 2: correctness and robustness
 
 **7. Timezone and time format (#26, #27).**
 `isapi.py`, `_isapi_time()`, `get_access_events()`, `_person_payload()`;
@@ -177,7 +208,7 @@ POSIX `timeZone` field, build the window in that timezone, send the current form
 and retry once with an ISO offset when the device answers `badJsonContent` on
 `startTime`, remember the accepted format, and parse event times in the device timezone.
 Risk: medium to high, because it touches every event query; the plain-first fallback
-keeps the reference device on its current path. Device data: required (see section 3).
+keeps the reference device on its current path. Device data: required (see section 4).
 
 **8. A permanently rejected event query fails setup.**
 `coordinator.py`, `_async_update_data()`; `__init__.py`, `async_setup_entry()`.
@@ -259,7 +290,7 @@ again, even after `refresh_people`.
 Change: set the flag only when both reads succeed, or reset it on the refresh button.
 Risk: low. Device data: none.
 
-### 2.3 Priority 3: hygiene
+### 3.3 Priority 3: hygiene
 
 - `ruff format` would reformat nine files in `custom_components`; run it as a separate
   mechanical commit so it does not hide a functional diff.
@@ -273,13 +304,13 @@ Risk: low. Device data: none.
 - The README service table omits `max_times`, and `services.yaml` caps `door_no` at 4
   while the options flow derives the range from the terminal.
 
-## 3. Data needed from users
+## 4. Data needed from users
 
 GitHub reads issue forms from the default branch, so the new `Device report` form is
 available once this change is merged. The same questions can be asked directly in a
 comment.
 
-### 3.1 Issue #26 (DS-K1T342MWX, event window shifted by the timezone difference)
+### 4.1 Issue #26 (DS-K1T342MWX, event window shifted by the timezone difference)
 
 1. Model and firmware.
 2. The full `GET /ISAPI/System/time` reply, which carries `localTime` and `timeZone`.
@@ -289,13 +320,13 @@ comment.
 5. Whether the door button still works, which separates the event path from the door
    path.
 
-### 3.2 Issue #27 (DS-K1T671MF, timestamps without an offset rejected)
+### 4.2 Issue #27 (DS-K1T671MF, timestamps without an offset rejected)
 
 The same five items, plus the exact `curl` body that succeeds and the one that fails.
 The report already contains the useful matrix (with and without `+05:30`, with and
 without `minor`), so only `System/time` and a debug log are missing.
 
-### 3.3 Multi-door read-back for `doorRight`
+### 4.3 Multi-door read-back for `doorRight`
 
 From a terminal with more than one door:
 
@@ -306,7 +337,7 @@ From a terminal with more than one door:
 3. If the model supports it, repeat with access to two doors, to confirm the
    comma-separated form.
 
-## 4. How the remaining work is validated
+## 5. How the remaining work is validated
 
 - Each fix gets a failing test first, written against the `MockTransport` terminal in
   `tests/conftest.py`, never against a mock of the integration itself.
@@ -318,7 +349,7 @@ From a terminal with more than one door:
   either is not ready.
 - `hassfest` and the HACS action run on every pull request and must stay green.
 
-## 5. Release checklist
+## 6. Release checklist
 
 1. Bump `manifest.json` and add the `CHANGELOG.md` entry.
 2. Run `python -m pytest -q` and `ruff check custom_components`.

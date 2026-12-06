@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 from custom_components.hikvision_access.isapi import (
+    HikvisionAccessAuthError,
     HikvisionAccessClient,
     HikvisionAccessError,
     _device_error,
@@ -649,3 +650,31 @@ def test_as_int_list_accepts_a_single_value_and_skips_junk() -> None:
     assert _as_int_list(None) == []
     assert _as_int_list(["1", "x"]) == [1, None]
 
+
+
+async def test_password_change_after_verification_asks_for_reauth() -> None:
+    """A password changed on the device is an auth failure, not a permission problem.
+
+    Once the credentials are verified the client remembers it. If the password changes,
+    the retry after a spent nonce must check the credentials again instead of reporting
+    the 401 as a missing permission.
+    """
+
+    state = {"password": "secret"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "Authorization" not in request.headers:
+            return httpx.Response(
+                401, headers={"WWW-Authenticate": 'Digest realm="DS-1", qop="auth", nonce="abc"'}
+            )
+        if state["password"] != "secret":
+            return httpx.Response(401, json={"statusCode": 4, "subStatusCode": "invalidOperation"})
+        return httpx.Response(200, json={"DeviceInfo": {"model": "DS-K1T805MBFWX"}})
+
+    session = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    client = HikvisionAccessClient(HOST, "admin", "secret", session=session)
+    await client.get_device_info()
+
+    state["password"] = "changed"
+    with pytest.raises(HikvisionAccessAuthError):
+        await client.get_device_info()

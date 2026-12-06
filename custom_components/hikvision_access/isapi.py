@@ -52,6 +52,10 @@ class HikvisionAccessError(Exception):
     """Base error for the access control client."""
 
 
+class HikvisionAccessConnectionError(HikvisionAccessError):
+    """The device could not be reached."""
+
+
 class HikvisionAccessAuthError(HikvisionAccessError):
     """Authentication failed."""
 
@@ -135,7 +139,7 @@ class HikvisionAccessClient:
             try:
                 response = await self._session.get(f"{self.host}/ISAPI/System/deviceInfo", auth=None)
             except httpx.HTTPError as ex:
-                raise HikvisionAccessError(f"Cannot reach {self.host}: {ex}") from ex
+                raise HikvisionAccessConnectionError(f"Cannot reach {self.host}: {ex}") from ex
             header = response.headers.get("WWW-Authenticate", "")
             if "Digest" in header:
                 self._auth = httpx.DigestAuth(self.username, self.password)
@@ -270,7 +274,7 @@ class HikvisionAccessClient:
             )
         except httpx.HTTPError as ex:
             _LOGGER.debug("%s %s failed: %s", method, _short_path(url), ex)
-            raise HikvisionAccessError(f"Cannot reach {url}: {ex}") from ex
+            raise HikvisionAccessConnectionError(f"Cannot reach {url}: {ex}") from ex
         _LOGGER.debug(
             "%s %s -> %s (%d bytes)",
             method,
@@ -281,8 +285,14 @@ class HikvisionAccessClient:
         return response
 
     async def _refresh_auth(self) -> None:
-        """Re-negotiate the digest challenge after the cached nonce was refused."""
+        """Re-negotiate the digest challenge after the cached nonce was refused.
 
+        The credentials are checked again: if the password was changed on the device
+        while the integration was running, the retry must ask for reauthentication
+        instead of reporting the 401 as a missing permission.
+        """
+
+        self._auth_verified = False
         self._auth = None
         await self._detect_auth()
 

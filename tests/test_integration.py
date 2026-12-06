@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 
 import httpx
@@ -23,10 +24,12 @@ from custom_components.hikvision_access.const import (
 
 from .conftest import DEVICE_INFO, decoder, make_handler
 
+ACCESS_TIME = dt_util.utcnow().replace(microsecond=0)
+
 ACCESS_EVENT = {
     "major": 5,
     "minor": 75,
-    "time": "2026-09-28T09:15:00+03:00",
+    "time": ACCESS_TIME.isoformat(),
     "name": "Maria",
     "employeeNoString": "900001",
     "doorNo": 1,
@@ -119,7 +122,7 @@ async def test_setup_exposes_one_door_when_the_device_is_silent(
     ]
     assert len(last_access) == 1
     state = last_access[0]
-    assert state.state == "2026-09-28T06:15:00+00:00"
+    assert state.state == ACCESS_TIME.isoformat()
     assert state.attributes["name"] == "Maria"
     assert state.attributes["employee_no"] == "900001"
     assert state.attributes["door_no"] == 1
@@ -609,3 +612,57 @@ async def test_diagnostics_report_denied_events_while_loaded(
     diagnostics = await async_get_config_entry_diagnostics(hass, entry)
     assert "HikvisionAccessPermissionError" in diagnostics["probe"]["access_events"]
     assert diagnostics["event_access_denied"] is True
+
+
+async def test_refresh_people_button_reprobes_the_device(hass: HomeAssistant, monkeypatch) -> None:
+    """Pressing Refresh people re-reads the counts instead of only polling events."""
+
+    entry, _ = await _setup(hass, monkeypatch, users=[])
+    coordinator = entry.runtime_data
+    assert coordinator.persons_enrolled == 0
+
+    async def two_persons() -> int:
+        return 2
+
+    monkeypatch.setattr(coordinator.client, "get_person_count", two_persons)
+
+    await hass.services.async_call(
+        "button", "press", {"entity_id": "button.front_door_refresh_people"}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+    assert coordinator.persons_enrolled == 2
+    assert hass.states.get("sensor.front_door_persons_enrolled").state == "2"
+
+
+async def test_history_fills_the_sensor_without_firing_the_bus(hass: HomeAssistant, monkeypatch) -> None:
+    """An access from before startup is shown, but not replayed to automations."""
+
+    old = {**ACCESS_EVENT, "time": (dt_util.utcnow() - dt.timedelta(hours=2)).isoformat()}
+    received = []
+    hass.bus.async_listen(EVENT_TYPE_ACCESS, lambda event: received.append(event))
+
+    entry, _ = await _setup(hass, monkeypatch, [old])
+    await hass.async_block_till_done()
+
+    assert received == []
+    assert hass.states.get("sensor.front_door_last_person").state == "Maria"
+
+
+async def test_binary_sensor_is_on_for_a_fresh_access(hass: HomeAssistant, monkeypatch) -> None:
+    """A fresh granted access turns the occupancy sensor on."""
+
+    await _setup(hass, monkeypatch, [ACCESS_EVENT])
+    await hass.async_block_till_done()
+
+    assert hass.states.get("binary_sensor.front_door_last_access").state == "on"
+
+
+async def test_binary_sensor_turns_off_when_the_access_is_old(hass: HomeAssistant, monkeypatch) -> None:
+    """The occupancy sensor is a pulse, not a permanent flag."""
+
+    old = {**ACCESS_EVENT, "time": (dt_util.utcnow() - dt.timedelta(minutes=5)).isoformat()}
+    await _setup(hass, monkeypatch, [old])
+    await hass.async_block_till_done()
+
+    assert hass.states.get("binary_sensor.front_door_last_access").state == "off"

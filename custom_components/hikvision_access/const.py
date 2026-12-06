@@ -33,6 +33,15 @@ POLL_INTERVAL_DEGRADED_SECONDS: Final = 300
 # A single access can appear in two consecutive windows; ignore repeats inside this period.
 EVENT_DEDUP_WINDOW_SECONDS: Final = 60
 
+# The first poll looks back a day so an access while Home Assistant was down is not lost.
+# Events older than this grace period still fill the sensors but are not fired on the bus,
+# so a restart does not replay yesterday's automations.
+EVENT_REPLAY_GRACE_SECONDS: Final = 300
+
+# How long the last-access binary sensor stays on after a granted access. The sensor is a
+# pulse, not a permanent flag; it is recomputed on every coordinator update.
+ACCESS_ACTIVE_SECONDS: Final = 60
+
 # Warn when the device clock differs from Home Assistant by more than this.
 CLOCK_DRIFT_WARNING_SECONDS: Final = 60
 

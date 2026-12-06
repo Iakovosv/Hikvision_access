@@ -72,7 +72,7 @@ have to open a text editor.
 
 | Entity | What it is | Use it for |
 | --- | --- | --- |
-| `binary_sensor.last_access` | Turns on when someone authenticates. Attributes: `name`, `employee_no`, `card_no`, `door_no`, `method`, `granted` | A trigger that fires the moment someone enters |
+| `binary_sensor.last_access` | Turns on for a minute when someone authenticates. Attributes: `name`, `employee_no`, `card_no`, `door_no`, `method`, `granted` | A dashboard indicator that someone entered recently |
 | `sensor.last_access_person` | The name of the person who last opened the door, so the device page and a card can read it directly. Attributes: `employee_no`, `card_no`, `door_no`, `method`, `granted`, `time` | A dashboard card: who entered |
 | `sensor.last_access_time` | The timestamp of the last authentication, with the same attributes plus `granted` and the exact `date`, `time` and `datetime` | A dashboard card: who entered, and exactly when |
 | `sensor.persons_enrolled` | How many people are on the terminal. Read from `UserInfo/Count`, with a search fallback for older firmware | A quick count, no access-event permission needed |

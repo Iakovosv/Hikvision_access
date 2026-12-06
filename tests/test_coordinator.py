@@ -6,8 +6,11 @@
 
 from __future__ import annotations
 
+import datetime as dt
+
 import httpx
 import pytest
+from homeassistant.util import dt as dt_util
 
 from custom_components.hikvision_access.const import EVENT_TYPE_ACCESS
 from custom_components.hikvision_access.coordinator import HikvisionAccessCoordinator
@@ -17,10 +20,12 @@ from .conftest import DEVICE_INFO, make_handler
 
 HOST = "http://192.0.2.10"
 
+ACCESS_TIME = dt_util.utcnow().replace(microsecond=0)
+
 ACCESS_EVENT = {
     "major": 5,
     "minor": 1,
-    "time": "2026-09-28T09:15:00+03:00",
+    "time": ACCESS_TIME.isoformat(),
     "name": "Maria",
     "employeeNoString": "900001",
     "cardNo": "2673003718",
@@ -145,3 +150,18 @@ async def test_lockout_is_an_update_failure(hass) -> None:
 
     with pytest.raises(UpdateFailed):
         await coordinator._async_update_data()
+
+
+async def test_history_is_not_fired_on_the_bus(hass) -> None:
+    """An event from before the coordinator started fills the state, not the bus."""
+
+    old = {**ACCESS_EVENT, "time": (dt_util.utcnow() - dt.timedelta(hours=2)).isoformat()}
+    coordinator = _coordinator(hass, [old])
+    received = []
+    hass.bus.async_listen(EVENT_TYPE_ACCESS, lambda event: received.append(event))
+
+    await coordinator.async_refresh()
+
+    assert coordinator.last_event is not None
+    assert coordinator.last_event.name == "Maria"
+    assert received == []

@@ -17,11 +17,13 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    ACCESS_ACTIVE_SECONDS,
     ACS_EVENT_INITIAL_LOOKBACK_SECONDS,
     ACS_EVENT_MAJOR,
     ACS_EVENT_SUCCESS_MINORS,
     DOMAIN,
     EVENT_DEDUP_WINDOW_SECONDS,
+    EVENT_REPLAY_GRACE_SECONDS,
     EVENT_TYPE_ACCESS,
     POLL_INTERVAL_DEGRADED_SECONDS,
     POLL_INTERVAL_SECONDS,
@@ -131,6 +133,7 @@ class HikvisionAccessCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.last_event: AccessEvent | None = None
         self._seen: set[str] = set()
         self._last_poll: dt.datetime | None = None
+        self._started_at = dt_util.utcnow()
         #: The last client error before it was wrapped for the coordinator. Setup uses it
         #: to tell a permission problem from a transport failure and choose the right
         #: config entry error.
@@ -217,7 +220,9 @@ class HikvisionAccessCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._poll_interval_update(POLL_INTERVAL)
         self._last_poll = now
 
+        replay_cutoff = self._started_at - dt.timedelta(seconds=EVENT_REPLAY_GRACE_SECONDS)
         kept = 0
+        fired = 0
         for raw in events:
             event = self._build_event(raw)
             if event is None:
@@ -227,9 +232,14 @@ class HikvisionAccessCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 continue
             self._seen.add(event.unique_id)
             kept += 1
-            self.last_event = event
+            if self.last_event is None or event.time >= self.last_event.time:
+                self.last_event = event
+            if event.time < replay_cutoff:
+                _LOGGER.debug("Not firing access event from before startup: %s", event.time.isoformat())
+                continue
+            fired += 1
             self.hass.bus.async_fire(EVENT_TYPE_ACCESS, self._event_payload(event))
-        _LOGGER.debug("Kept %d new access event(s) out of %d", kept, len(events))
+        _LOGGER.debug("Kept %d new access event(s) out of %d, fired %d", kept, len(events), fired)
 
         # Keep the dedup set bounded on a long running instance.
         if len(self._seen) > 500:
@@ -321,3 +331,12 @@ class HikvisionAccessCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Whether the last event was a successful authentication."""
 
         return self.last_event is not None and self.last_event.granted
+
+    @property
+    def is_recent_entry_granted(self) -> bool:
+        """Whether a granted access happened inside the active window."""
+
+        event = self.last_event
+        if event is None or not event.granted:
+            return False
+        return dt_util.utcnow() - event.time <= dt.timedelta(seconds=ACCESS_ACTIVE_SECONDS)
