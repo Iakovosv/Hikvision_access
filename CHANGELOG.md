@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.6.16
+
+- **A password changed on the device now asks for reauthentication.** Once the
+  credentials were verified, the client remembered it; after a password change the retry
+  was still refused, and the stale flag turned that refusal into "missing permission".
+  The retry now clears the flag and checks the credentials again, so Home Assistant
+  starts the reauth flow instead of sending the user to look for a permission.
+- **An unreachable terminal is reported as a connection problem.** A wrong IP or a
+  powered-off device is a transport failure, but it was reported as
+  `insufficient_permission` because both errors shared a base class. Transport failures
+  are now `HikvisionAccessConnectionError` and the config flow shows `cannot_connect`.
+- **Refresh people actually re-reads the counts.** The button called only the event
+  refresh, and the device probe is skipped after the first run, so the person count never
+  changed. It now probes first, which is what the button was documented to do.
+- **A restart no longer replays a day of access events.** The first poll still looks back
+  a day so the sensors show the last access, but events older than five minutes before
+  startup are no longer fired on the event bus. Automations and notifications stop
+  reacting to yesterday's entries; a real access during startup still fires.
+- **The last-access binary sensor turns off again.** It stayed on after the first granted
+  access, so a state trigger fired once in the lifetime of the integration and the device
+  page looked occupied forever. It is now a one-minute pulse, recomputed on every poll.
+- Seven tests were added: reauthentication after a password change, `cannot_connect` for
+  an unreachable host, the refresh button, the startup replay cutoff, and the binary
+  sensor turning on and off.
+
 ## 0.6.15
 
 - **Debug logging that answers the questions a report actually asks.** Until now the

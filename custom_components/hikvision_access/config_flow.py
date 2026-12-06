@@ -21,7 +21,12 @@ from homeassistant.core import callback
 from homeassistant.helpers.httpx_client import get_async_client
 
 from .const import DOMAIN
-from .isapi import HikvisionAccessAuthError, HikvisionAccessClient, HikvisionAccessError
+from .isapi import (
+    HikvisionAccessAuthError,
+    HikvisionAccessClient,
+    HikvisionAccessConnectionError,
+    HikvisionAccessError,
+)
 from .options_flow import HikvisionAccessOptionsFlow
 
 _LOGGER = logging.getLogger(__name__)
@@ -76,6 +81,8 @@ class HikvisionAccessConfigFlow(ConfigFlow, domain=DOMAIN):
                 device_info = await client.get_device_info()
             except HikvisionAccessAuthError:
                 errors["base"] = "invalid_auth"
+            except HikvisionAccessConnectionError:
+                errors["base"] = "cannot_connect"
             except HikvisionAccessError:
                 errors["base"] = "insufficient_permission"
             except Exception as ex:  # noqa: BLE001  # pylint: disable=broad-except

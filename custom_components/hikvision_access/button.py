@@ -72,6 +72,7 @@ class RefreshPeopleButton(HikvisionAccessEntity, ButtonEntity):
         self._attr_unique_id = f"{coordinator.serial_no}_refresh_people"
 
     async def async_press(self) -> None:
-        """Ask the coordinator to probe the device again."""
+        """Re-read the counts and then poll the events, without a restart."""
 
+        await self.coordinator.async_probe()
         await self.coordinator.async_refresh()

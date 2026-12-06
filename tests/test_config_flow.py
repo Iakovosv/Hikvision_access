@@ -43,6 +43,31 @@ async def test_user_flow_creates_entry(hass: HomeAssistant, monkeypatch) -> None
     assert result["result"].unique_id == "DSK1T805TEST0001"
 
 
+async def test_user_flow_cannot_connect(hass: HomeAssistant, monkeypatch) -> None:
+    """An unreachable terminal reports cannot_connect, not a permission problem."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no route to host")
+
+    session = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(
+        "custom_components.hikvision_access.config_flow.get_async_client", lambda *a, **k: session
+    )
+
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            "host": "http://192.0.2.10",
+            "username": "admin",
+            "password": "secret",
+            "verify_ssl": True,
+        },
+    )
+    assert result["type"] is data_entry_flow.FlowResultType.FORM
+    assert result["errors"]["base"] == "cannot_connect"
+
+
 async def test_user_flow_invalid_auth(hass: HomeAssistant, monkeypatch) -> None:
     """A device rejecting the credentials reports invalid_auth."""
 
