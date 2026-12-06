@@ -99,7 +99,7 @@ needs. Update it when a change lands or a new firmware difference is reported.
 - **The event window is built in the terminal's timezone.** `System/time` is read once
   during the first probe; the offset on `localTime` wins, then `timeZone` as an IANA name
   or as the POSIX form the terminals use (`CST-8:00:00` is UTC+8, because the POSIX sign
-  is inverted). `coordinator.device_tz` carries it, `client.device_tz` is what the query
+  is inverted; `GMT+8` is a display offset and means UTC+8 as well). `coordinator.device_tz` carries it, `client.device_tz` is what the query
   and the person validity window use, and `_parse_time` reads a timestamp without an
   offset in that zone. When neither field can be read, Home Assistant's timezone is kept.
 - **Firmware disagrees on the `AcsEvent` timestamp format.** Some accepts a value without

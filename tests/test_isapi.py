@@ -779,3 +779,15 @@ async def test_person_validity_uses_the_device_timezone_and_the_selected_door() 
     assert user["RightPlan"] == [{"doorNo": 2, "planTemplateNo": "1"}]
     assert user["Valid"]["beginTime"] == "2026-03-01T08:00:00"
     assert user["Valid"]["endTime"] == "2026-03-01T20:00:00"
+
+
+def test_device_timezone_reads_display_offsets() -> None:
+    """GMT+8 and UTC+8 mean UTC+8 on these terminals, unlike the POSIX CST-8 form."""
+
+    gmt = device_timezone({"localTime": "2026-09-28T09:15:00", "timeZone": "GMT+8"})
+    assert gmt is not None
+    assert gmt.utcoffset(None) == dt.timedelta(hours=8)
+
+    utc = device_timezone({"localTime": "2026-09-28T09:15:00", "timeZone": "UTC-3"})
+    assert utc is not None
+    assert utc.utcoffset(None) == dt.timedelta(hours=-3)
