@@ -157,7 +157,7 @@ The same actions are available as services if you prefer them in a script:
 
 | Service | Fields |
 | --- | --- |
-| `hikvision_access.create_visitor` | `name`, `begin_time`, `end_time`, and optionally `pin`, `employee_no`, `gender`, `user_type`, `card_no`, `door_no` |
+| `hikvision_access.create_visitor` | `name`, `begin_time`, `end_time`, and optionally `pin`, `employee_no`, `gender`, `user_type`, `card_no`, `max_times`, `door_no` |
 | `hikvision_access.delete_user` | `employee_no` |
 | `hikvision_access.open_door` | `door_no`, and optionally `dry_run` |
 
