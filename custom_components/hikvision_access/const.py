@@ -17,9 +17,6 @@ ACS_EVENT_MAJOR: Final = 5
 # as granted regardless of its minor.
 ACS_EVENT_SUCCESS_MINORS: Final = (1, 38, 75, 113)
 
-# The device reports a photo per access event only when this URL is requested.
-ACS_EVENT_PIC_URL_PREFIX: Final = "/ISAPI/AccessControl/AcsEvent?"
-
 # How many access events to request per poll, and how far back the first poll looks. The
 # first lookback spans a day so an access while Home Assistant was down is not lost, and
 # an event from the visit window can be recalled after a restart.
@@ -57,15 +54,11 @@ ATTR_GENDER: Final = "gender"
 ATTR_USER_TYPE: Final = "user_type"
 ATTR_CARD_NO: Final = "card_no"
 ATTR_VALIDITY_ENABLED: Final = "validity_enabled"
-ATTR_AUTO_PIN: Final = "auto_pin"
 ATTR_MAX_TIMES: Final = "max_times"
 ATTR_DRY_RUN: Final = "dry_run"
 
 GENDERS: Final = ("male", "female", "unknown")
 USER_TYPES: Final = ("normal", "visitor")
-
-# Person types the device reports that mean a temporary visitor.
-VISITOR_USER_TYPES: Final = ("visitor",)
 
 # Keys a device may use for the visitor "visit times" counters. The device the
 # integration was modelled on does not return them over ISAPI, so the value is read

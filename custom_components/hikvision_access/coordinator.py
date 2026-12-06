@@ -99,7 +99,7 @@ def _parse_time(value: str | None) -> dt.datetime:
 
     if not value:
         return dt_util.utcnow()
-    parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    parsed = dt.datetime.fromisoformat(value)
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=dt_util.get_default_time_zone())
     return dt_util.as_utc(parsed)
@@ -162,6 +162,12 @@ class HikvisionAccessCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except HikvisionAccessError as ex:
             _LOGGER.debug("Could not read the person count from %s: %s", self.serial_no, ex)
         self._device_probed = True
+        _LOGGER.info(
+            "Terminal %s: doors %s, %s person(s) enrolled",
+            self.serial_no,
+            self.door_numbers,
+            "unknown" if self.persons_enrolled is None else self.persons_enrolled,
+        )
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch access events since the previous poll."""
@@ -174,6 +180,7 @@ class HikvisionAccessCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         now = dt_util.utcnow()
         start = self._last_poll or (now - dt.timedelta(seconds=ACS_EVENT_INITIAL_LOOKBACK_SECONDS))
+        _LOGGER.debug("Polling access events %s .. %s", start.isoformat(), now.isoformat())
 
         try:
             events = await self.client.get_all_access_events(start, now)
@@ -198,7 +205,7 @@ class HikvisionAccessCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.warning("Access events are disabled for %s: %s", self.serial_no, ex)
             self.event_access_denied = True
             self._poll_interval_update(POLL_INTERVAL_DEGRADED)
-            return self.data or {}                    # noqa: RET504 - keep the last data
+            return self.data or {}
         except HikvisionAccessError as ex:
             self.last_client_error = ex
             raise UpdateFailed(str(ex)) from ex
@@ -210,15 +217,19 @@ class HikvisionAccessCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._poll_interval_update(POLL_INTERVAL)
         self._last_poll = now
 
+        kept = 0
         for raw in events:
             event = self._build_event(raw)
             if event is None:
                 continue
             if event.unique_id in self._seen:
+                _LOGGER.debug("Ignoring duplicate access event %s", event.unique_id)
                 continue
             self._seen.add(event.unique_id)
+            kept += 1
             self.last_event = event
             self.hass.bus.async_fire(EVENT_TYPE_ACCESS, self._event_payload(event))
+        _LOGGER.debug("Kept %d new access event(s) out of %d", kept, len(events))
 
         # Keep the dedup set bounded on a long running instance.
         if len(self._seen) > 500:
@@ -245,16 +256,37 @@ class HikvisionAccessCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             major = int(raw.get("major", 0))
             minor = int(raw.get("minor", 0))
         except (TypeError, ValueError):
+            _LOGGER.debug(
+                "Ignoring event with an unreadable major/minor: %r/%r",
+                raw.get("major"),
+                raw.get("minor"),
+            )
             return None
 
         if major != ACS_EVENT_MAJOR:
+            _LOGGER.debug("Ignoring event major=%s minor=%s: not an access event", major, minor)
             return None
 
         name = raw.get("name") or None
         employee_no = raw.get("employeeNoString") or raw.get("employeeNo") or None
         card_no = raw.get("cardNo") or None
         if not (name or employee_no or card_no):
+            _LOGGER.debug(
+                "Ignoring access event minor=%s time=%s: no name, employee number or card",
+                minor,
+                raw.get("time"),
+            )
             return None
+
+        _LOGGER.debug(
+            "Access event: minor=%s name=%s employee=%s card=%s door=%s time=%s",
+            minor,
+            name,
+            employee_no,
+            card_no,
+            raw.get("doorNo"),
+            raw.get("time"),
+        )
 
         return AccessEvent(
             serial_no=self.serial_no,

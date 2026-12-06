@@ -11,7 +11,7 @@ DS-K1T805MBFWX, firmware V1.9.1 build 240909.
 - Python 3.14 is required by `pytest-homeassistant-custom-component>=0.13.363`.
   A ready venv lives at `.venv`.
 - Run the suite with `.venv/bin/python -m pytest -q`.
-- Runtime deps: httpx, async-timeout. Test deps: pytest, pytest-asyncio, pytest-cov,
+- Runtime deps: httpx. Test deps: pytest, pytest-asyncio, pytest-cov,
   pytest-homeassistant-custom-component. Managed with `uv`.
 
 ## Architecture

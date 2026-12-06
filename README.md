@@ -272,8 +272,8 @@ own `Invoke-RestMethod` cannot do digest authentication, which the terminal requ
 ## Requirements
 
 - Home Assistant 2026.8 or newer
-- A device user with the permissions `Remote: Parameters Settings`, `Remote: Log Search /
-  Interrogate Working Status` and `Remote: Live View` (for the picture that comes with an event)
+- A device user with the permissions `Remote: Parameters Settings` and `Remote: Log Search /
+  Interrogate Working Status`
 - ISAPI access enabled on the device (enabled by default on current firmware)
 - The terminal must be reachable from Home Assistant on port 80 (or 443 with HTTPS)
 
