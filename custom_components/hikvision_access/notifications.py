@@ -21,16 +21,16 @@ from .const import (
     CONF_NOTIFY_DENIED,
     CONF_NOTIFY_ENABLED,
     CONF_NOTIFY_MESSAGE,
-    CONF_NOTIFY_NAMES,
     CONF_NOTIFY_NAMED_MESSAGE,
     CONF_NOTIFY_NAMED_TITLE,
+    CONF_NOTIFY_NAMES,
     CONF_NOTIFY_SERVICE,
     CONF_NOTIFY_TITLE,
-    CONF_TTS_ENABLED,
     CONF_TTS_ALL,
+    CONF_TTS_ENABLED,
     CONF_TTS_ENTITY,
-    CONF_TTS_MESSAGE,
     CONF_TTS_MEDIA_PLAYER,
+    CONF_TTS_MESSAGE,
     DEFAULT_NOTIFY_MESSAGE,
     DEFAULT_NOTIFY_NAMED_MESSAGE,
     DEFAULT_NOTIFY_NAMED_TITLE,
@@ -132,6 +132,15 @@ def async_setup_notifications(hass: HomeAssistant, entry) -> None:
         and (tts_all or watched_names)
     )
 
+    _LOGGER.debug(
+        "Notifications for %s: notify=%s (%s), announcements=%s (%s)",
+        entry.entry_id,
+        wants_notify,
+        notify_service or "-",
+        wants_tts,
+        tts_media_player or "-",
+    )
+
     if not wants_notify and not wants_tts:
         return
 
@@ -139,6 +148,7 @@ def async_setup_notifications(hass: HomeAssistant, entry) -> None:
     def async_handle_event(event: Event) -> None:
         data = event.data
         if data.get("device_id") != entry.runtime_data.serial_no:
+            _LOGGER.debug("Ignoring access event from another device: %s", data.get("device_id"))
             return
 
         name = str(data.get("name") or data.get("employee_no") or "")
@@ -156,6 +166,12 @@ def async_setup_notifications(hass: HomeAssistant, entry) -> None:
             do_tts = False
 
         if not do_notify and not do_tts:
+            _LOGGER.debug(
+                "Access for %r not reported: granted=%s, watched=%s",
+                name,
+                granted,
+                named,
+            )
             return
 
         values = _values(hass, data, entry.runtime_data.serial_no)
@@ -169,6 +185,7 @@ def async_setup_notifications(hass: HomeAssistant, entry) -> None:
                 options.get(CONF_NOTIFY_NAMED_MESSAGE) if named else options.get(CONF_NOTIFY_MESSAGE),
                 DEFAULT_NOTIFY_NAMED_MESSAGE if named else DEFAULT_NOTIFY_MESSAGE,
             )
+            _LOGGER.debug("Notifying %s about %r", notify_service, name)
             hass.async_create_task(
                 hass.services.async_call(
                     DOMAIN_NOTIFY,
@@ -195,6 +212,7 @@ def async_setup_notifications(hass: HomeAssistant, entry) -> None:
 
         if do_tts:
             message = _as_template(options.get(CONF_TTS_MESSAGE), DEFAULT_TTS_MESSAGE)
+            _LOGGER.debug("Announcing %r on %s", name, tts_media_player)
             hass.async_create_task(
                 hass.services.async_call(
                     DOMAIN_TTS,

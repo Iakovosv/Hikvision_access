@@ -1,0 +1,93 @@
+name: Device report
+description: Report a model or firmware that behaves differently, with the data needed to fix it.
+title: "[Device] <model> <firmware>: <symptom>"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the report. The data below is what turns "it does not work" into a
+        fix. Redact names, PINs and card numbers, but keep the model, the firmware, the
+        times and the error messages.
+
+  - type: input
+    id: model
+    attributes:
+      label: Device model
+      placeholder: DS-K1T805MBFWX
+    validations:
+      required: true
+
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware
+      description: From System/deviceInfo, or the device web page.
+      placeholder: V1.9.1 build 240909
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Home Assistant version and timezone
+      description: Settings / System / General shows the timezone.
+      placeholder: 2026.11, Europe/Athens
+    validations:
+      required: true
+
+  - type: textarea
+    id: system_time
+    attributes:
+      label: Output of GET /ISAPI/System/time
+      description: >-
+        Needed for a report about event times or a missing window. It holds only the clock
+        and the timezone. From a terminal on the same network:
+        curl.exe --digest -u USER:PASSWORD http://DEVICE-IP/ISAPI/System/time
+      render: xml
+    validations:
+      required: false
+
+  - type: textarea
+    id: symptom
+    attributes:
+      label: What happens
+      description: >-
+        What you expected, what the integration did, and whether the door button still
+        works. The door command and the event poll are separate paths, so saying which
+        one fails narrows the report a lot.
+    validations:
+      required: true
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Debug log
+      description: >-
+        Add `custom_components.hikvision_access: debug` to the logger configuration,
+        restart, then copy the lines from the integration. They include the query window,
+        the events and the door status code. Redact names, PINs and card numbers.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: >-
+        Settings / Devices & Services / Hikvision Access Control / Download diagnostics.
+        The host and credentials are redacted. It names the endpoints the account may use
+        and the doors and commands the terminal reports.
+      render: json
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before posting
+      options:
+        - label: I removed names, PINs and card numbers from the log.
+          required: true
+        - label: I am on the latest release.
+          required: true

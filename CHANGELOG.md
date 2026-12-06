@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.6.15
+
+- **Debug logging that answers the questions a report actually asks.** Until now the
+  integration logged twenty lines, almost all of them warnings, and none of them said
+  what was sent to the terminal. A debug log now carries each ISAPI exchange (method,
+  path, status, size), the `AcsEvent` window and minor type, every access event that is
+  kept or ignored and why, the door and person count a probe found, the authentication
+  scheme that was negotiated, a digest nonce renegotiation, and the device's own
+  `statusCode` for a door command. This makes a firmware difference visible instead of
+  guessed, which is what the two open reports about timezone and time format need.
+- **The README promise about the debug log is now true.** It said a terminal that numbers
+  its events differently still shows them in the debug log; the coordinator never logged
+  an event, so that was not the case.
+- **Diagnostics no longer leak the host.** The entry fields were redacted, but a probe
+  error carries the URL it was refused on, so the host reached the report as text. Every
+  string in the report is now redacted, not just the entry keys.
+- Removed the unused `event_picture_url` helper and its constant, `ATTR_AUTO_PIN`,
+  `VISITOR_USER_TYPES`, an unused `DOMAIN` import and an unused `noqa`. The README no
+  longer asks for `Remote: Live View` for a picture the integration never fetches.
+- The CI workflow now runs `ruff` on the integration, so the lint configuration in
+  `pyproject.toml` is enforced instead of being advisory.
+
 ## 0.6.14
 
 - **The README says which devices it is for.** A reader arriving from a search could not

@@ -19,6 +19,29 @@ from .isapi import HikvisionAccessClient, HikvisionAccessError, door_command_bod
 TO_REDACT = {CONF_HOST, CONF_PASSWORD, CONF_USERNAME}
 
 
+def _text_secrets(entry: ConfigEntry) -> tuple[str, ...]:
+    """Values that must not appear in the free-form parts of the report.
+
+    The entry keys are redacted by `async_redact_data`, but a probe error carries the
+    URL it was refused on, so the host would otherwise reach the report as text.
+    """
+
+    return tuple(str(entry.data[key]) for key in (CONF_HOST, CONF_PASSWORD) if entry.data.get(key))
+
+
+def _redact_strings(value: Any, secrets: tuple[str, ...]) -> Any:
+    """Replace the secrets anywhere in a nested report."""
+
+    if isinstance(value, dict):
+        return {key: _redact_strings(item, secrets) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_redact_strings(item, secrets) for item in value]
+    if isinstance(value, str):
+        for secret in secrets:
+            value = value.replace(secret, "**REDACTED**")
+    return value
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict[str, Any]:
@@ -33,11 +56,12 @@ async def async_get_config_entry_diagnostics(
     if coordinator is None:
         # Setup failed before a coordinator existed, which is exactly when the probe is
         # most useful: the entry fields alone say nothing about which call was refused.
-        return {
+        report = {
             "entry": async_redact_data(entry.as_dict(), TO_REDACT),
             "probe": await _probe_endpoints(hass, entry),
             "note": "The integration is not set up, so these probes were run directly.",
         }
+        return _redact_strings(report, _text_secrets(entry))
 
     client = coordinator.client
     diagnostics: dict[str, Any] = {
@@ -58,7 +82,7 @@ async def async_get_config_entry_diagnostics(
         "probe": await _probe_endpoints(hass, entry, client=client),
     }
 
-    return diagnostics
+    return _redact_strings(diagnostics, _text_secrets(entry))
 
 
 async def _door_status(client: HikvisionAccessClient) -> dict[str, Any]:

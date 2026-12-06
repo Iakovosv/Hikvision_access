@@ -41,6 +41,12 @@ def door_command_body(command: str = "open") -> str:
     return f"<RemoteControlDoor><cmd>{command}</cmd></RemoteControlDoor>"
 
 
+def _short_path(url: str) -> str:
+    """Return the ISAPI path of a URL, so a log line carries no host."""
+
+    _, _, path = url.partition("/ISAPI/")
+    return path or url
+
 
 class HikvisionAccessError(Exception):
     """Base error for the access control client."""
@@ -133,8 +139,10 @@ class HikvisionAccessClient:
             header = response.headers.get("WWW-Authenticate", "")
             if "Digest" in header:
                 self._auth = httpx.DigestAuth(self.username, self.password)
+                _LOGGER.debug("Negotiated digest authentication")
             elif "Basic" in header:
                 self._auth = httpx.BasicAuth(self.username, self.password)
+                _LOGGER.debug("Negotiated basic authentication")
             else:
                 raise HikvisionAccessAuthError("Device did not advertise an authentication method")
 
@@ -220,6 +228,7 @@ class HikvisionAccessClient:
             # recover on its own. Negotiate a new nonce and send the request once more
             # before reading the 401 as a permission problem. Only done once the
             # credentials are known good, so a wrong password does not add logins.
+            _LOGGER.debug("Digest nonce refused for %s %s; re-negotiating once", method, path)
             await self._refresh_auth()
             response = await self._send(method, url, data, headers)
 
@@ -256,11 +265,20 @@ class HikvisionAccessClient:
         """Send one request, turning a transport failure into a client error."""
 
         try:
-            return await self._session.request(
+            response = await self._session.request(
                 method, url, data=data, auth=self._auth, headers=headers
             )
         except httpx.HTTPError as ex:
+            _LOGGER.debug("%s %s failed: %s", method, _short_path(url), ex)
             raise HikvisionAccessError(f"Cannot reach {url}: {ex}") from ex
+        _LOGGER.debug(
+            "%s %s -> %s (%d bytes)",
+            method,
+            _short_path(url),
+            response.status_code,
+            len(response.content),
+        )
+        return response
 
     async def _refresh_auth(self) -> None:
         """Re-negotiate the digest challenge after the cached nonce was refused."""
@@ -368,6 +386,17 @@ class HikvisionAccessClient:
         Assistant instance's local time.
         """
 
+        start_time = _isapi_time(start)
+        end_time = _isapi_time(end)
+        _LOGGER.debug(
+            "AcsEvent query %s .. %s (major=%s, minor=%s, position=%s, maxResults=%s)",
+            start_time,
+            end_time,
+            ACS_EVENT_MAJOR,
+            minor,
+            position,
+            max_results,
+        )
         payload = {
             "AcsEventCond": {
                 "searchID": "hikvision-access",
@@ -375,8 +404,8 @@ class HikvisionAccessClient:
                 "maxResults": max_results,
                 "major": ACS_EVENT_MAJOR,
                 "minor": minor,
-                "startTime": _isapi_time(start),
-                "endTime": _isapi_time(end),
+                "startTime": start_time,
+                "endTime": end_time,
             }
         }
         return await self.request(
@@ -408,6 +437,7 @@ class HikvisionAccessClient:
                 break
             position += len(page)
 
+        _LOGGER.debug("AcsEvent returned %d event(s)", len(events))
         return events
 
     async def get_users(self, position: int = 0, max_results: int = 30) -> dict[str, Any]:
@@ -666,6 +696,7 @@ class HikvisionAccessClient:
             )
             return {"dry_run": True, "method": "PUT", "path": path, "body": body}
 
+        _LOGGER.info("Sending the %s command to door %s", command, door_no)
         response = await self.request(
             "PUT",
             path,
@@ -673,11 +704,6 @@ class HikvisionAccessClient:
             headers={"Content-Type": "application/xml"},
         )
         return _door_command_result(response, path=path, body=body)
-
-    def event_picture_url(self, event_id: str) -> str:
-        """Return the URL of the snapshot attached to an access event."""
-
-        return f"{self.host}/ISAPI/AccessControl/AcsEvent?format=json&picType=url&eventId={event_id}"
 
     async def get_door_capabilities(self) -> dict[str, Any]:
         """Ask the terminal which doors it has and which door commands it accepts.
@@ -780,6 +806,8 @@ def _door_command_result(response: Any, *, path: str, body: str) -> dict[str, An
     code = int(code_match.group(1)) if code_match else None
     message_match = re.search(r"<statusString>([^<]*)</statusString>", raw)
     message = message_match.group(1).strip() if message_match else ""
+
+    _LOGGER.debug("Door command for %s answered statusCode=%s (%s)", path, code, message or "no message")
 
     if code not in (None, 0, 1):
         raise HikvisionAccessError(
@@ -926,7 +954,7 @@ def _isapi_time(value: dt.datetime) -> str:
 def _parse_device_time(value: str) -> dt.datetime:
     """Parse the device clock, which is reported without an offset."""
 
-    parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    parsed = dt.datetime.fromisoformat(value)
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=dt_util.get_default_time_zone())
     return parsed

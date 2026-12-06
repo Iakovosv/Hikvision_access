@@ -57,6 +57,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionAccessConfigEnt
     except Exception as ex:  # pylint: disable=broad-except
         raise ConfigEntryNotReady(f"Cannot connect to {entry.data[CONF_HOST]}: {ex}") from ex
 
+    _LOGGER.info(
+        "Setting up %s %s (serial %s)",
+        device_info.get("model") or "an access terminal",
+        device_info.get("firmwareVersion") or "unknown firmware",
+        device_info.get("serialNumber") or entry.entry_id,
+    )
+
     coordinator = HikvisionAccessCoordinator(hass, entry, client, device_info)
     await coordinator.async_refresh()
     if not coordinator.last_update_success:
@@ -123,6 +130,8 @@ async def _warn_on_clock_drift(client: HikvisionAccessClient) -> None:
             "Access events may be missed until the clocks match (enable NTP on the device)",
             drift,
         )
+    else:
+        _LOGGER.debug("Device clock differs by %.0f seconds", drift)
 
 
 class HikvisionAccessEntity(Entity):
