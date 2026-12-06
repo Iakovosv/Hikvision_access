@@ -165,3 +165,12 @@ async def test_history_is_not_fired_on_the_bus(hass) -> None:
     assert coordinator.last_event is not None
     assert coordinator.last_event.name == "Maria"
     assert received == []
+
+
+def test_event_time_is_parsed_in_the_device_timezone() -> None:
+    """A timestamp without an offset is the device clock, not the Home Assistant clock."""
+
+    from custom_components.hikvision_access.coordinator import _parse_time
+
+    parsed = _parse_time("2026-09-28T09:15:00", dt.timezone(dt.timedelta(hours=8)))
+    assert parsed == dt.datetime(2026, 9, 28, 1, 15, tzinfo=dt.UTC)

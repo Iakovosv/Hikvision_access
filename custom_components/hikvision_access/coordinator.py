@@ -34,6 +34,8 @@ from .isapi import (
     HikvisionAccessError,
     HikvisionAccessForbiddenError,
     HikvisionAccessLockedError,
+    HikvisionAccessQueryError,
+    device_timezone,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -92,18 +94,18 @@ class AccessEvent:
         return f"{self.serial_no}_{bucket}_{self.employee_no}_{self.card_no}_{self.minor}"
 
 
-def _parse_time(value: str | None) -> dt.datetime:
+def _parse_time(value: str | None, tz: dt.tzinfo | None = None) -> dt.datetime:
     """Parse an ISAPI timestamp, falling back to now when absent.
 
-    A timestamp without an offset is the device's own local clock, which is assumed
-    to match this Home Assistant instance.
+    A timestamp without an offset is the device's own local clock, so it is read in the
+    device timezone when that is known, and in this instance's timezone otherwise.
     """
 
     if not value:
         return dt_util.utcnow()
     parsed = dt.datetime.fromisoformat(value)
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=dt_util.get_default_time_zone())
+        parsed = parsed.replace(tzinfo=tz or dt_util.get_default_time_zone())
     return dt_util.as_utc(parsed)
 
 
@@ -147,6 +149,11 @@ class HikvisionAccessCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.door_numbers: list[int] = [1]
         #: Number of persons enrolled, or None when the account cannot read the count.
         self.persons_enrolled: int | None = None
+        #: Device timezone read from System/time, or None when it cannot be told.
+        self.device_tz: dt.tzinfo | None = None
+        #: True when the device refuses the shape of the access event query. The entry
+        #: stays loaded and the poll slows down; the door and person features keep working.
+        self.event_query_failed = False
         self._device_probed = False
 
     async def async_probe(self) -> None:
@@ -164,6 +171,22 @@ class HikvisionAccessCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.persons_enrolled = await self.client.get_person_count()
         except HikvisionAccessError as ex:
             _LOGGER.debug("Could not read the person count from %s: %s", self.serial_no, ex)
+
+        try:
+            system_time = await self.client.get_system_time()
+        except HikvisionAccessError as ex:
+            _LOGGER.debug("Could not read the device clock from %s: %s", self.serial_no, ex)
+        else:
+            self.device_tz = device_timezone(system_time)
+            self.client.device_tz = self.device_tz
+            _LOGGER.debug(
+                "Device %s clock %s (timeZone %s) is read as %s",
+                self.serial_no,
+                system_time.get("localTime"),
+                system_time.get("timeZone"),
+                self.device_tz or "Home Assistant's timezone",
+            )
+
         self._device_probed = True
         _LOGGER.info(
             "Terminal %s: doors %s, %s person(s) enrolled",
@@ -187,6 +210,22 @@ class HikvisionAccessCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         try:
             events = await self.client.get_all_access_events(start, now)
+        except HikvisionAccessQueryError as ex:
+            # A 400 means the device rejects the shape of the query, not that it is
+            # temporarily unreachable. The entry stays loaded: door control, person
+            # management and diagnostics do not need access events.
+            self.last_client_error = ex
+            if not self.event_query_failed:
+                _LOGGER.warning(
+                    "The device refuses the access event query for %s: %s. Door control and "
+                    "person management stay available",
+                    self.serial_no,
+                    ex,
+                )
+            self.event_query_failed = True
+            self.event_access_denied = False
+            self._poll_interval_update(POLL_INTERVAL_DEGRADED)
+            return self.data or {}
         except HikvisionAccessLockedError as ex:
             # The account is temporarily blocked; retrying immediately would only extend
             # the lockout, so it is reported as an update failure rather than asking for
@@ -216,7 +255,10 @@ class HikvisionAccessCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.last_client_error = None
         if self.event_access_denied:
             _LOGGER.info("Access events are working again for %s", self.serial_no)
+        if self.event_query_failed:
+            _LOGGER.info("The access event query works again for %s", self.serial_no)
         self.event_access_denied = False
+        self.event_query_failed = False
         self._poll_interval_update(POLL_INTERVAL)
         self._last_poll = now
 
@@ -300,7 +342,7 @@ class HikvisionAccessCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         return AccessEvent(
             serial_no=self.serial_no,
-            time=_parse_time(raw.get("time")),
+            time=_parse_time(raw.get("time"), self.device_tz),
             name=name,
             employee_no=employee_no,
             card_no=card_no,

@@ -666,3 +666,49 @@ async def test_binary_sensor_turns_off_when_the_access_is_old(hass: HomeAssistan
     await hass.async_block_till_done()
 
     assert hass.states.get("binary_sensor.front_door_last_access").state == "off"
+
+
+async def test_setup_survives_a_rejected_event_query(hass: HomeAssistant, monkeypatch) -> None:
+    """A 400 on the event query loads the entry instead of hiding the door button."""
+
+    entry, _ = await _setup(hass, monkeypatch, reject_event_query=True)
+    await hass.async_block_till_done()
+
+    coordinator = entry.runtime_data
+    assert coordinator.event_query_failed is True
+    assert hass.states.get("button.front_door_open_door_1") is not None
+
+    state = hass.states.get("sensor.front_door_last_access_time")
+    assert state is not None
+    assert state.state == "unknown"
+    assert "reason" in state.attributes
+
+
+async def test_setup_uses_the_device_timezone(hass: HomeAssistant, monkeypatch) -> None:
+    """The window is built in the device timezone read from System/time."""
+
+    entry, _ = await _setup(
+        hass,
+        monkeypatch,
+        [ACCESS_EVENT],
+        device_time="2026-09-28T09:15:00",
+    )
+    coordinator = entry.runtime_data
+
+    assert coordinator.device_tz is not None
+    assert coordinator.device_tz.utcoffset(None) == dt.timedelta(hours=2)
+    assert coordinator.client.timestamp_format == "plain"
+
+
+async def test_setup_falls_back_to_an_offset_when_the_plain_timestamp_is_refused(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    """A terminal that needs an offset still delivers its events."""
+
+    entry, _ = await _setup(hass, monkeypatch, [ACCESS_EVENT], reject_plain_times=True)
+    await hass.async_block_till_done()
+
+    coordinator = entry.runtime_data
+    assert coordinator.client.timestamp_format == "offset"
+    assert coordinator.last_event is not None
+    assert hass.states.get("sensor.front_door_last_person").state == "Maria"

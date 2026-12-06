@@ -39,6 +39,8 @@ def make_handler(
     error_paths: set[str] | None = None,
     door_count: int | None = None,
     door_reply: str | None = None,
+    reject_plain_times: bool = False,
+    reject_event_query: bool = False,
 ):
     """Build a transport handler that mimics an access control terminal.
 
@@ -64,7 +66,7 @@ def make_handler(
         path = request.url.path
         suffix = path.rsplit("/ISAPI/", 1)[-1]
 
-        if "Authorization" not in request.headers:
+        if not request.headers.get("Authorization"):
             return httpx.Response(
                 401,
                 headers={"WWW-Authenticate": 'Digest realm="DS-1", qop="auth", nonce="abc", opaque="xyz"'},
@@ -130,6 +132,29 @@ def make_handler(
                 },
             )
         if suffix.endswith("AccessControl/AcsEvent"):
+            if reject_event_query:
+                return httpx.Response(
+                    400,
+                    json={
+                        "statusCode": 6,
+                        "statusString": "Invalid Content",
+                        "subStatusCode": "badJsonContent",
+                        "errorMsg": "startTime",
+                    },
+                )
+            if reject_plain_times:
+                body = json.loads(request.content)
+                start = body.get("AcsEventCond", {}).get("startTime", "")
+                if not re.search(r"[+-]\d{2}:\d{2}$", start):
+                    return httpx.Response(
+                        400,
+                        json={
+                            "statusCode": 6,
+                            "statusString": "Invalid Content",
+                            "subStatusCode": "badJsonContent",
+                            "errorMsg": "startTime",
+                        },
+                    )
             return httpx.Response(200, json={"AcsEvent": _event_page(request, events, page_size)})
         if suffix.endswith("AccessControl/UserInfo/Search"):
             return httpx.Response(200, json={"UserInfoSearch": _user_page(request, users, page_size)})

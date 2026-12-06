@@ -63,6 +63,8 @@ class LastAccessSensor(HikvisionAccessEntity, CoordinatorEntity, SensorEntity):
 
         if self.coordinator.event_access_denied:
             return {"reason": "The device account may not read access events"}
+        if self.coordinator.event_query_failed:
+            return {"reason": "The device refuses the access event query"}
 
         event = self.coordinator.last_event
         if event is None:
@@ -112,7 +114,7 @@ class LastAccessPersonSensor(HikvisionAccessEntity, CoordinatorEntity, SensorEnt
     def available(self) -> bool:
         """Whether the coordinator has data and may read events."""
 
-        if self.coordinator.event_access_denied:
+        if self.coordinator.event_access_denied or self.coordinator.event_query_failed:
             return False
         return super().available
 
@@ -122,6 +124,8 @@ class LastAccessPersonSensor(HikvisionAccessEntity, CoordinatorEntity, SensorEnt
 
         if self.coordinator.event_access_denied:
             return {"reason": "The device account may not read access events"}
+        if self.coordinator.event_query_failed:
+            return {"reason": "The device refuses the access event query"}
 
         event = self.coordinator.last_event
         if event is None:

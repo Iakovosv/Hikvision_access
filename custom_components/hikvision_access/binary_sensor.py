@@ -58,7 +58,7 @@ class LastAccessSensor(HikvisionAccessEntity, CoordinatorEntity, BinarySensorEnt
         idle door.
         """
 
-        if self.coordinator.event_access_denied:
+        if self.coordinator.event_access_denied or self.coordinator.event_query_failed:
             return False
         return super().available
 
@@ -68,6 +68,8 @@ class LastAccessSensor(HikvisionAccessEntity, CoordinatorEntity, BinarySensorEnt
 
         if self.coordinator.event_access_denied:
             return {"reason": "The device account may not read access events"}
+        if self.coordinator.event_query_failed:
+            return {"reason": "The device refuses the access event query"}
 
         event = self.coordinator.last_event
         if event is None:
