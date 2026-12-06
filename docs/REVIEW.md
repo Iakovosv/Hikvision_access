@@ -1,12 +1,27 @@
 # Review and roadmap
 
-This document records what changed in 0.6.15 and 0.6.16, how it was verified, and what remains,
+This document records what changed in 0.6.15, 0.6.16, 0.6.17 and 0.6.18, how it was verified, and what remains,
 with the file and the function each remaining item touches. It is the working reference
 for the next changes; the README stays the user-facing document.
 
 The current release is 0.6.18. The reference device is DS-K1T805MBFWX firmware V1.9.1 build 240909.
-Two open reports describe other models: #26 (DS-K1T342MWX, timezone) and #27
-(DS-K1T671MF V3.7.80, timezone offset required on `AcsEvent`).
+Two reports describe other models: #26 (DS-K1T342MWX, timezone) and #27
+(DS-K1T671MF V3.7.80, timezone offset required on `AcsEvent`). Both are addressed in
+0.6.17 and 0.6.18; confirmation from the reporters is pending.
+
+## Status at a glance
+
+| Release | What it fixed | Tests |
+| --- | --- | --- |
+| 0.6.15 | Debug logging for every ISAPI exchange, redacted diagnostics, device-report form | 132 |
+| 0.6.16 | Reauthentication after a password change, `cannot_connect`, Refresh people, startup replay, binary sensor reset | 139 |
+| 0.6.17 | Device timezone, offset fallback, query degrade, `doorRight`, validity window, event time, diagnostics probe | 148 |
+| 0.6.18 | `GMT+8` / `UTC+3` read as display offsets | 149 |
+
+Remaining: multi-door `doorRight` read-back (needs a device), `granted` for a refused card,
+door count parsing, door status, door event `doorNo`, visitor number overwrite, card
+replacement atomicity, deduplication window, failed-first-probe retry. The details are in
+section 4.
 
 ## 1. What 0.6.17 changes
 
@@ -378,7 +393,7 @@ From a terminal with more than one door:
   that rejects it with `badJsonContent` on `startTime`, so both paths are pinned.
 - The door command path is not touched; the tests that assert the method, the path and
   the body stay as they are.
-- The baseline is 132 passing tests and a clean `ruff check`. Any change that lowers
+- The baseline is 149 passing tests and a clean `ruff check`. Any change that lowers
   either is not ready.
 - `hassfest` and the HACS action run on every pull request and must stay green.
 
