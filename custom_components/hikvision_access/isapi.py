@@ -1075,6 +1075,20 @@ def _posix_timezone(value: str) -> dt.tzinfo | None:
         sign = 1 if direct.group(1) == "+" else -1
         return dt.timezone(sign * dt.timedelta(hours=int(direct.group(2)), minutes=int(direct.group(3) or 0)))
 
+    # GMT+8 and UTC+8 are display offsets on these terminals, not POSIX strings: they
+    # mean UTC+8. The POSIX inversion applies to the named forms below (CST-8:00:00).
+    display = re.fullmatch(r"(?:GMT|UTC)([+-])(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?", value, re.IGNORECASE)
+    if display:
+        sign = 1 if display.group(1) == "+" else -1
+        return dt.timezone(
+            sign
+            * dt.timedelta(
+                hours=int(display.group(2)),
+                minutes=int(display.group(3) or 0),
+                seconds=int(display.group(4) or 0),
+            )
+        )
+
     signed = re.fullmatch(r"[A-Za-z]+([+-])(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?", value)
     if signed:
         magnitude = dt.timedelta(

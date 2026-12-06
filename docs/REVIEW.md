@@ -4,7 +4,7 @@ This document records what changed in 0.6.15 and 0.6.16, how it was verified, an
 with the file and the function each remaining item touches. It is the working reference
 for the next changes; the README stays the user-facing document.
 
-The current release is 0.6.17. The reference device is DS-K1T805MBFWX firmware V1.9.1 build 240909.
+The current release is 0.6.18. The reference device is DS-K1T805MBFWX firmware V1.9.1 build 240909.
 Two open reports describe other models: #26 (DS-K1T342MWX, timezone) and #27
 (DS-K1T671MF V3.7.80, timezone offset required on `AcsEvent`).
 
@@ -37,8 +37,9 @@ the coordinator logs one warning, slows the poll to five minutes and keeps the e
 loaded. Door control and person management do not depend on the event query, so they stay
 available; the last-access sensors report the reason.
 
-Baseline after these changes: 148 passing tests (139 before, 9 new) and a clean
-`ruff check`.
+0.6.18 fixes one parser nuance found while preparing the test instructions: `GMT+8`
+and `UTC+3` are display offsets (+8/+3), while `CST-8:00:00` keeps the POSIX inversion
+(+8). The baseline is 149 passing tests and a clean `ruff check`.
 
 ## 2. What 0.6.16 changes
 

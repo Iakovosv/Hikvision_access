@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.18
+
+- **`GMT+8` and `UTC+3` are read as display offsets.** Terminals that report the timezone
+  as `GMT+8` mean UTC+8, while the named POSIX form (`CST-8:00:00`) keeps the inverted
+  sign. Without this, a device that only reports `GMT+8` would be read as UTC-8 and the
+  window would still be shifted. Found while preparing the test instructions for #26.
+
 ## 0.6.17
 
 - **The event window is built in the terminal's own timezone.** `System/time` is read
