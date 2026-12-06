@@ -90,7 +90,8 @@ Everything under `Configure` is a point-and-click form. The choices are:
 - **Add person** — employee ID, name, gender, person type, PIN, card, door, an optional
   validity window and an optional maximum number of uses. Leave the employee ID empty for an
   automatic one and the PIN empty for a random 6-digit one. Leave the usage limit empty (or 0)
-  for no limit.
+  for no limit. The door you pick is written to the person, so a person created for door 2 is
+  not silently given door 1.
 - **Edit person** — pick a person from the list. The form shows what the device currently holds
   (type, gender, validity, cards, fingerprints and the visitor visit counters) and lets you
   change everything in one place: name, PIN, validity, door, card and usage limit. The PIN,
@@ -347,6 +348,10 @@ reason.
 After granting a permission, press the **Refresh people** button on the device page, or reload
 the config entry. A full restart is not needed.
 
+If the password is changed on the device after setup, the integration asks for
+reauthentication instead of reporting a missing permission. An unreachable host is reported
+as a connection problem, not a permission problem.
+
 Another case is the lockout that follows repeated failed logins. The device then returns
 401 for every request, including the ones that worked before, for about 30 minutes. Wait
 for it to expire; the integration will not keep trying and extend it.
@@ -365,8 +370,10 @@ happen but no event is returned. Enable NTP on the device to keep the clocks ali
 
 The integration reads the terminal's timezone from `System/time` and builds the event
 window in it, so a terminal in a different timezone from Home Assistant still returns the
-right events. Firmware that refuses a timestamp without an offset is retried once with an
-offset, and the accepted format is remembered. If the device rejects the event query
+right events. Both the display form (`GMT+8`) and the POSIX form (`CST-8:00:00`) are
+understood. The validity window of a person is written in the same zone. Firmware that
+refuses a timestamp without an offset is retried once with an offset, and the accepted
+format is remembered. If the device rejects the event query
 altogether, the entry still loads and the door and person features keep working; the
 last-access sensors say why.
 
@@ -391,6 +398,10 @@ so it stays focused on the terminal and can be installed on its own.
 
 Set the log level to debug and attach the log to your report. It may contain names and employee
 numbers of people enrolled on the terminal, so redact as needed.
+
+Every ISAPI exchange is logged at debug level with the host redacted. The `AcsEvent query`
+line shows the exact window and whether the offset format is used, which is what the
+timezone reports need.
 
 ```yaml
 logger:
