@@ -76,7 +76,6 @@ create_visitor:
       selector:
         number:
           min: 1
-          max: 4
           mode: box
 
 delete_user:
@@ -99,7 +98,6 @@ open_door:
       selector:
         number:
           min: 1
-          max: 4
           mode: box
     dry_run:
       name: Dry run

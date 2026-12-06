@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.19
+
+- **The door number in the service UI is no longer capped at 4.** The `open_door` and
+  `create_visitor` selectors now accept any door the terminal reports, matching the
+  options flow, which already derives the range from the device. The service schema
+  itself never enforced the cap; it was only a hint in the form.
+- The README service table lists `max_times`, which `create_visitor` has accepted since
+  0.6.12.
+- `docs/REVIEW.md` records the 0.6.19 status and the remaining work.
+
 ## 0.6.18
 
 - **`GMT+8` and `UTC+3` are read as display offsets.** Terminals that report the timezone

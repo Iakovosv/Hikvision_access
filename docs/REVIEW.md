@@ -1,10 +1,10 @@
 # Review and roadmap
 
-This document records what changed in 0.6.15, 0.6.16, 0.6.17 and 0.6.18, how it was verified, and what remains,
+This document records what changed in 0.6.15 to 0.6.19, how it was verified, and what remains,
 with the file and the function each remaining item touches. It is the working reference
 for the next changes; the README stays the user-facing document.
 
-The current release is 0.6.18. The reference device is DS-K1T805MBFWX firmware V1.9.1 build 240909.
+The current release is 0.6.19. The reference device is DS-K1T805MBFWX firmware V1.9.1 build 240909.
 Two reports describe other models: #26 (DS-K1T342MWX, timezone) and #27
 (DS-K1T671MF V3.7.80, timezone offset required on `AcsEvent`). Both are addressed in
 0.6.17 and 0.6.18; confirmation from the reporters is pending.
@@ -17,15 +17,16 @@ Two reports describe other models: #26 (DS-K1T342MWX, timezone) and #27
 | 0.6.16 | Reauthentication after a password change, `cannot_connect`, Refresh people, startup replay, binary sensor reset | 139 |
 | 0.6.17 | Device timezone, offset fallback, query degrade, `doorRight`, validity window, event time, diagnostics probe | 148 |
 | 0.6.18 | `GMT+8` / `UTC+3` read as display offsets | 149 |
+| 0.6.19 | Door number in the service UI no longer capped at 4; README `max_times`; docs sync | 149 |
 
 Remaining: multi-door `doorRight` read-back (needs a device), `granted` for a refused card,
 door count parsing, door status, door event `doorNo`, visitor number overwrite, card
 replacement atomicity, deduplication window, failed-first-probe retry. The details are in
 section 4.
 
-## 1. What 0.6.17 changes
+## 1. What 0.6.17 and 0.6.18 change
 
-This release addresses the two open reports without needing a device: the event window is
+0.6.17 addresses the two open reports without needing a device: the event window is
 built in the terminal's own timezone, and a firmware that refuses a timestamp without an
 offset is retried once with an offset. The accepted format is remembered.
 
@@ -349,8 +350,6 @@ Risk: low. Device data: none.
   once the gaps above are covered.
 - No `quality_scale.yaml`, no translated service names, no `icons.json`.
 - `sensor.persons_enrolled` uses the unit string `"persons"`, which is not translated.
-- The README service table omits `max_times`, and `services.yaml` caps `door_no` at 4
-  while the options flow derives the range from the terminal.
 
 ## 5. Data needed from users
 
@@ -358,17 +357,17 @@ GitHub reads issue forms from the default branch, so the new `Device report` for
 available once this change is merged. The same questions can be asked directly in a
 comment.
 
-### 5.1 Issue #26 (DS-K1T342MWX, event window shifted by the timezone difference; addressed in 0.6.17, confirmation pending)
+### 5.1 Issue #26 (DS-K1T342MWX, event window shifted by the timezone difference; addressed in 0.6.17/0.6.18, confirmation pending)
 
 1. Model and firmware.
 2. The full `GET /ISAPI/System/time` reply, which carries `localTime` and `timeZone`.
 3. The Home Assistant version and timezone.
-4. A debug log of one poll on 0.6.15 or newer; it contains the `AcsEvent query` line
+4. A debug log of one poll on 0.6.19 or newer; it contains the `AcsEvent query` line
    with the exact window and the events received.
 5. Whether the door button still works, which separates the event path from the door
    path.
 
-### 5.2 Issue #27 (DS-K1T671MF, timestamps without an offset rejected; addressed in 0.6.17, confirmation pending)
+### 5.2 Issue #27 (DS-K1T671MF, timestamps without an offset rejected; addressed in 0.6.17/0.6.18, confirmation pending)
 
 The same five items, plus the exact `curl` body that succeeds and the one that fails.
 The report already contains the useful matrix (with and without `+05:30`, with and
@@ -389,7 +388,7 @@ From a terminal with more than one door:
 
 - Each fix gets a failing test first, written against the `MockTransport` terminal in
   `tests/conftest.py`, never against a mock of the integration itself.
-- The timezone work adds two fake firmwares: one that accepts the plain format and one
+- The timezone work has two fake firmwares: one that accepts the plain format and one
   that rejects it with `badJsonContent` on `startTime`, so both paths are pinned.
 - The door command path is not touched; the tests that assert the method, the path and
   the body stay as they are.
